@@ -15,9 +15,6 @@ if os.path.isdir(nvidia_dir):
         if os.path.isdir(bin_dir):
             os.environ["PATH"] = bin_dir + os.pathsep + os.environ["PATH"]
 
-# Import the tkinter fix to patch the ScreenChanged error
-import tkinter_fix
-
 from modules import core
 
 if __name__ == '__main__':

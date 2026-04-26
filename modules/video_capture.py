@@ -50,7 +50,18 @@ class VideoCapturer:
                         continue
             else:
                 # Unix-like systems (Linux/Mac) capture method
-                self.cap = cv2.VideoCapture(self.device_index)
+                if platform.system() == "Linux":
+                    capture_methods = [
+                        (self.device_index, cv2.CAP_V4L2),
+                        (self.device_index, cv2.CAP_ANY),
+                    ]
+                    for dev_id, backend in capture_methods:
+                        self.cap = cv2.VideoCapture(dev_id, backend)
+                        if self.cap.isOpened():
+                            break
+                        self.cap.release()
+                else:
+                    self.cap = cv2.VideoCapture(self.device_index)
 
             if not self.cap or not self.cap.isOpened():
                 raise RuntimeError("Failed to open camera")

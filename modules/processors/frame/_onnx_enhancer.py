@@ -36,40 +36,62 @@ def build_provider_config(providers=None):
             # Already configured – pass through
             config.append(p)
         elif p == "CUDAExecutionProvider":
-            config.append((
-                "CUDAExecutionProvider",
-                {
-                    # Re-use freed blocks instead of growing the arena
-                    "arena_extend_strategy": "kSameAsRequested",
-                    # One-time exhaustive search for the fastest cuDNN
-                    # convolution algorithm (significant speed-up after
-                    # the first inference pass)
-                    "cudnn_conv_algo_search": "EXHAUSTIVE",
-                    # Allow cuDNN to use more workspace memory for faster
-                    # convolution kernels
-                    "cudnn_conv_use_max_workspace": "1",
-                    # Use a separate CUDA stream for host↔device copies so
-                    # they can overlap with compute kernels
-                    "do_copy_in_default_stream": "0",
-                },
-            ))
+            config.append(
+                (
+                    "CUDAExecutionProvider",
+                    {
+                        # Re-use freed blocks instead of growing the arena
+                        "arena_extend_strategy": "kSameAsRequested",
+                        # One-time exhaustive search for the fastest cuDNN
+                        # convolution algorithm (significant speed-up after
+                        # the first inference pass)
+                        "cudnn_conv_algo_search": "EXHAUSTIVE",
+                        # Allow cuDNN to use more workspace memory for faster
+                        # convolution kernels
+                        "cudnn_conv_use_max_workspace": "1",
+                        # Use a separate CUDA stream for host↔device copies so
+                        # they can overlap with compute kernels
+                        "do_copy_in_default_stream": "0",
+                    },
+                )
+            )
+        elif p == "TensorrtExecutionProvider":
+            models_dir = os.path.join(
+                os.path.dirname(__file__), "..", "..", "..", "models"
+            )
+            cache_dir = os.path.join(models_dir, "cache")
+            os.makedirs(cache_dir, exist_ok=True)
+            config.append(
+                (
+                    "TensorrtExecutionProvider",
+                    {
+                        "device_id": 0,
+                        "trt_fp16_enable": True,
+                        "trt_max_workspace_size": 1073741824,
+                        "trt_engine_cache_enable": True,
+                        "trt_engine_cache_path": cache_dir,
+                    },
+                )
+            )
         elif p == "CoreMLExecutionProvider" and IS_APPLE_SILICON:
-            config.append((
-                "CoreMLExecutionProvider",
-                {
-                    "ModelFormat": "MLProgram",
-                    "MLComputeUnits": "ALL",
-                    "AllowLowPrecisionAccumulationOnGPU": 1,
-                },
-            ))
+            config.append(
+                (
+                    "CoreMLExecutionProvider",
+                    {
+                        "ModelFormat": "MLProgram",
+                        "MLComputeUnits": "ALL",
+                        "AllowLowPrecisionAccumulationOnGPU": 1,
+                    },
+                )
+            )
         else:
             config.append(p)
     return config
 
 
-def run_inference(session: onnxruntime.InferenceSession,
-                  input_name: str,
-                  input_tensor: "np.ndarray") -> "np.ndarray":
+def run_inference(
+    session: onnxruntime.InferenceSession, input_name: str, input_tensor: "np.ndarray"
+) -> "np.ndarray":
     """Run ONNX inference, using IO binding when a CUDA session is active.
 
     IO binding avoids redundant host↔device copies by transferring the
@@ -83,7 +105,9 @@ def run_inference(session: onnxruntime.InferenceSession,
 
             # Input: numpy → GPU
             ort_input = onnxruntime.OrtValue.ortvalue_from_numpy(
-                input_tensor, "cuda", 0,
+                input_tensor,
+                "cuda",
+                0,
             )
             io_binding.bind_ortvalue_input(input_name, ort_input)
 
@@ -110,7 +134,9 @@ def create_onnx_session(model_path: str) -> onnxruntime.InferenceSession:
         onnxruntime.GraphOptimizationLevel.ORT_ENABLE_ALL
     )
     session = onnxruntime.InferenceSession(
-        model_path, sess_options=session_options, providers=providers,
+        model_path,
+        sess_options=session_options,
+        providers=providers,
     )
     return session
 
@@ -135,7 +161,9 @@ def preprocess_face(face_img: np.ndarray, input_size: int) -> np.ndarray:
 
     GPEN-BFR expects [1, 3, H, W] float32 in RGB, normalized to [-1, 1].
     """
-    resized = cv2.resize(face_img, (input_size, input_size), interpolation=cv2.INTER_LINEAR)
+    resized = cv2.resize(
+        face_img, (input_size, input_size), interpolation=cv2.INTER_LINEAR
+    )
     rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
     blob = rgb.astype(np.float32) / 255.0 * 2.0 - 1.0
     blob = np.transpose(blob, (2, 0, 1))[np.newaxis, ...]
@@ -145,7 +173,7 @@ def preprocess_face(face_img: np.ndarray, input_size: int) -> np.ndarray:
 def postprocess_face(output: np.ndarray) -> np.ndarray:
     """Convert ONNX output [1, 3, H, W] float32 back to BGR uint8 image."""
     img = output[0].transpose(1, 2, 0)
-    img = ((img + 1.0) / 2.0 * 255.0)
+    img = (img + 1.0) / 2.0 * 255.0
     img = np.clip(img, 0, 255).astype(np.uint8)
     img = cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
     return img
@@ -156,26 +184,35 @@ def _get_face_affine(face: Any, input_size: int):
 
     Returns (M, inv_M) — forward and inverse affine matrices.
     """
-    template = np.array([
-        [0.31556875, 0.4615741],
-        [0.68262291, 0.4615741],
-        [0.50009375, 0.6405054],
-        [0.34947187, 0.8246919],
-        [0.65343645, 0.8246919],
-    ], dtype=np.float32) * input_size
+    template = (
+        np.array(
+            [
+                [0.31556875, 0.4615741],
+                [0.68262291, 0.4615741],
+                [0.50009375, 0.6405054],
+                [0.34947187, 0.8246919],
+                [0.65343645, 0.8246919],
+            ],
+            dtype=np.float32,
+        )
+        * input_size
+    )
 
     landmarks = None
     if hasattr(face, "kps") and face.kps is not None:
         landmarks = face.kps.astype(np.float32)
     elif hasattr(face, "landmark_2d_106") and face.landmark_2d_106 is not None:
         lm106 = face.landmark_2d_106
-        landmarks = np.array([
-            lm106[38],  # left eye
-            lm106[88],  # right eye
-            lm106[86],  # nose tip
-            lm106[52],  # left mouth
-            lm106[61],  # right mouth
-        ], dtype=np.float32)
+        landmarks = np.array(
+            [
+                lm106[38],  # left eye
+                lm106[88],  # right eye
+                lm106[86],  # nose tip
+                lm106[52],  # left mouth
+                lm106[61],  # right mouth
+            ],
+            dtype=np.float32,
+        )
 
     if landmarks is None or len(landmarks) < 5:
         return None, None
@@ -199,8 +236,11 @@ def enhance_face_onnx(
         return frame
 
     face_crop = cv2.warpAffine(
-        frame, M, (input_size, input_size),
-        flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE,
+        frame,
+        M,
+        (input_size, input_size),
+        flags=cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_REPLICATE,
     )
 
     blob = preprocess_face(face_crop, input_size)
@@ -214,20 +254,31 @@ def enhance_face_onnx(
     border = max(1, input_size // 16)
     mask[:border, :] = np.linspace(0, 1, border)[:, np.newaxis]
     mask[-border:, :] = np.linspace(1, 0, border)[:, np.newaxis]
-    mask[:, :border] = np.minimum(mask[:, :border], np.linspace(0, 1, border)[np.newaxis, :])
-    mask[:, -border:] = np.minimum(mask[:, -border:], np.linspace(1, 0, border)[np.newaxis, :])
+    mask[:, :border] = np.minimum(
+        mask[:, :border], np.linspace(0, 1, border)[np.newaxis, :]
+    )
+    mask[:, -border:] = np.minimum(
+        mask[:, -border:], np.linspace(1, 0, border)[np.newaxis, :]
+    )
 
     h, w = frame.shape[:2]
     warped_enhanced = cv2.warpAffine(
-        enhanced, inv_M, (w, h),
-        flags=cv2.INTER_LINEAR, borderValue=(0, 0, 0),
+        enhanced,
+        inv_M,
+        (w, h),
+        flags=cv2.INTER_LINEAR,
+        borderValue=(0, 0, 0),
     )
     warped_mask = cv2.warpAffine(
-        mask, inv_M, (w, h),
-        flags=cv2.INTER_LINEAR, borderValue=0,
+        mask,
+        inv_M,
+        (w, h),
+        flags=cv2.INTER_LINEAR,
+        borderValue=0,
     )
 
     mask_3ch = warped_mask[:, :, np.newaxis]
-    result = (warped_enhanced.astype(np.float32) * mask_3ch +
-              frame.astype(np.float32) * (1.0 - mask_3ch))
+    result = warped_enhanced.astype(np.float32) * mask_3ch + frame.astype(
+        np.float32
+    ) * (1.0 - mask_3ch)
     return np.clip(result, 0, 255).astype(np.uint8)
