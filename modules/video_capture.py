@@ -32,12 +32,11 @@ class VideoCapturer:
         """Initialize and start video capture"""
         try:
             if platform.system() == "Windows":
-                # Windows-specific capture methods
                 capture_methods = [
-                    (self.device_index, cv2.CAP_DSHOW),  # Try DirectShow first
-                    (self.device_index, cv2.CAP_ANY),  # Then try default backend
-                    (-1, cv2.CAP_ANY),  # Try -1 as fallback
-                    (0, cv2.CAP_ANY),  # Finally try 0 without specific backend
+                    (self.device_index, cv2.CAP_DSHOW),
+                    (self.device_index, cv2.CAP_ANY),
+                    (-1, cv2.CAP_ANY),
+                    (0, cv2.CAP_ANY),
                 ]
 
                 for dev_id, backend in capture_methods:
@@ -49,16 +48,23 @@ class VideoCapturer:
                     except Exception:
                         continue
             else:
-                # Unix-like systems (Linux/Mac) capture method
                 self.cap = cv2.VideoCapture(self.device_index)
 
             if not self.cap or not self.cap.isOpened():
                 raise RuntimeError("Failed to open camera")
 
-            # Configure format
-            self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
-            self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
-            self.cap.set(cv2.CAP_PROP_FPS, fps)
+            profiles = [(width, height, fps)]
+            if fps >= 60:
+                profiles.extend([(width, height, 45), (width, height, 30)])
+
+            for w, h, f in profiles:
+                self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, w)
+                self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, h)
+                self.cap.set(cv2.CAP_PROP_FPS, f)
+                ok, frame = self.cap.read()
+                if ok and frame is not None:
+                    self.is_running = True
+                    return True
 
             self.is_running = True
             return True

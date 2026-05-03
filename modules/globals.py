@@ -48,6 +48,7 @@ execution_providers: List[str] = []  # e.g., ['CUDAExecutionProvider', 'CPUExecu
 execution_threads: int | None = None # Number of threads for CPU execution
 headless: bool | None = None         # Run without UI?
 log_level: str = "error"             # Logging level (e.g., 'debug', 'info', 'warning', 'error')
+ui_backend: str = "tk"
 
 # Face Processor UI Toggles (Example)
 fp_ui: Dict[str, bool] = {"face_enhancer": False, "face_enhancer_gpen256": False, "face_enhancer_gpen512": False}

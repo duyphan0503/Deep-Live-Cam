@@ -35,6 +35,7 @@ from modules.video_capture import VideoCapturer
 from modules.gettext import LanguageManager
 from modules.ui_tooltip import ToolTip
 from modules import globals
+from modules.benchmark_live import adaptive_detection_interval
 import platform
 
 if platform.system() == "Windows":
@@ -110,6 +111,29 @@ target_label_dict_live = {}
 img_ft, vid_ft = modules.globals.file_types
 
 
+def load_last_paths(state_path: str = "switch_states.json") -> Tuple[str | None, str | None]:
+    try:
+        with open(state_path, "r", encoding="utf-8") as f:
+            switch_states = json.load(f)
+        return switch_states.get("last_source_path"), switch_states.get("last_target_path")
+    except (FileNotFoundError, json.JSONDecodeError):
+        return None, None
+
+
+def save_last_paths(state_path: str = "switch_states.json", source_path: str | None = None, target_path: str | None = None) -> None:
+    try:
+        with open(state_path, "r", encoding="utf-8") as f:
+            switch_states = json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        switch_states = {}
+
+    switch_states["last_source_path"] = source_path
+    switch_states["last_target_path"] = target_path
+
+    with open(state_path, "w", encoding="utf-8") as f:
+        json.dump(switch_states, f)
+
+
 def init(start: Callable[[], None], destroy: Callable[[], None], lang: str) -> ctk.CTk:
     global ROOT, PREVIEW, _
 
@@ -138,12 +162,15 @@ def save_switch_states():
         "mouth_mask": modules.globals.mouth_mask,
         "show_mouth_mask_box": modules.globals.show_mouth_mask_box,
         "mouth_mask_size": modules.globals.mouth_mask_size,
+        "last_source_path": modules.globals.source_path,
+        "last_target_path": modules.globals.target_path,
     }
     with open("switch_states.json", "w") as f:
         json.dump(switch_states, f)
 
 
 def load_switch_states():
+    global RECENT_DIRECTORY_SOURCE, RECENT_DIRECTORY_TARGET
     try:
         with open("switch_states.json", "r") as f:
             switch_states = json.load(f)
@@ -163,6 +190,12 @@ def load_switch_states():
         # mouth_mask is driven by the slider: on if size > 0, off if 0
         modules.globals.mouth_mask = modules.globals.mouth_mask_size > 0
         modules.globals.show_mouth_mask_box = False  # always start hidden
+        modules.globals.source_path = switch_states.get("last_source_path")
+        modules.globals.target_path = switch_states.get("last_target_path")
+        if modules.globals.source_path and os.path.exists(modules.globals.source_path):
+            RECENT_DIRECTORY_SOURCE = os.path.dirname(modules.globals.source_path)
+        if modules.globals.target_path and os.path.exists(modules.globals.target_path):
+            RECENT_DIRECTORY_TARGET = os.path.dirname(modules.globals.target_path)
     except FileNotFoundError:
         # If the file doesn't exist, use default values
         pass
@@ -751,6 +784,8 @@ def create_preview(parent: ctk.CTkToplevel) -> ctk.CTkToplevel:
 
 
 def update_status(text: str) -> None:
+    if status_label is None or ROOT is None or _ is None:
+        return
     status_label.configure(text=_(text))
     ROOT.update()
 
@@ -811,6 +846,7 @@ def select_source_path() -> None:
     else:
         modules.globals.source_path = None
         source_label.configure(image=None)
+    save_last_paths("switch_states.json", modules.globals.source_path, modules.globals.target_path)
 
 
 def swap_faces_paths() -> None:
@@ -859,6 +895,7 @@ def select_target_path() -> None:
     else:
         modules.globals.target_path = None
         target_label.configure(image=None)
+    save_last_paths("switch_states.json", modules.globals.source_path, modules.globals.target_path)
 
 
 def select_output_path(start: Callable[[], None]) -> None:
@@ -1109,8 +1146,11 @@ def _processing_thread_func(capture_queue, processed_queue, stop_event):
     frame_count = 0
     fps = 0
     det_count = 0
+    det_interval = 5
     cached_target_face = None
     cached_many_faces = None
+    heavy_count = 0
+    heavy_interval = 1
 
     while not stop_event.is_set():
         try:
@@ -1128,9 +1168,9 @@ def _processing_thread_func(capture_queue, processed_queue, stop_event):
                 last_source_path = modules.globals.source_path
                 source_image = get_one_face(cv2.imread(modules.globals.source_path))
 
-            # Run detection every 3 frames, reuse cached result otherwise
+            # Run detection less frequently when FPS drops
             det_count += 1
-            if det_count % 3 == 0:
+            if det_count % max(1, det_interval) == 0:
                 if modules.globals.many_faces:
                     cached_target_face = None
                     cached_many_faces = get_many_faces(temp_frame)
@@ -1138,18 +1178,22 @@ def _processing_thread_func(capture_queue, processed_queue, stop_event):
                     cached_target_face = get_one_face(temp_frame)
                     cached_many_faces = None
 
+            heavy_count += 1
+            run_heavy = (heavy_count % max(1, heavy_interval) == 0)
+
             for frame_processor in frame_processors:
                 if frame_processor.NAME == "DLC.FACE-ENHANCER":
-                    if modules.globals.fp_ui["face_enhancer"]:
+                    if run_heavy and modules.globals.fp_ui["face_enhancer"]:
                         temp_frame = frame_processor.process_frame(None, temp_frame)
                 elif frame_processor.NAME == "DLC.FACE-ENHANCER-GPEN256":
-                    if modules.globals.fp_ui.get("face_enhancer_gpen256", False):
+                    if run_heavy and modules.globals.fp_ui.get("face_enhancer_gpen256", False):
                         temp_frame = frame_processor.process_frame(None, temp_frame)
                 elif frame_processor.NAME == "DLC.FACE-ENHANCER-GPEN512":
-                    if modules.globals.fp_ui.get("face_enhancer_gpen512", False):
+                    if run_heavy and modules.globals.fp_ui.get("face_enhancer_gpen512", False):
                         temp_frame = frame_processor.process_frame(None, temp_frame)
                 elif frame_processor.NAME == "DLC.FACE-SWAPPER":
-                    # Use cached face positions from detection thread
+                    if source_image is None:
+                        continue
                     swapped_bboxes = []
                     if modules.globals.many_faces and cached_many_faces:
                         result = temp_frame.copy()
@@ -1162,8 +1206,8 @@ def _processing_thread_func(capture_queue, processed_queue, stop_event):
                         temp_frame = frame_processor.swap_face(source_image, cached_target_face, temp_frame)
                         if hasattr(cached_target_face, 'bbox') and cached_target_face.bbox is not None:
                             swapped_bboxes.append(cached_target_face.bbox.astype(int))
-                    # Apply post-processing (sharpening, interpolation)
-                    temp_frame = frame_processor.apply_post_processing(temp_frame, swapped_bboxes)
+                    if run_heavy:
+                        temp_frame = frame_processor.apply_post_processing(temp_frame, swapped_bboxes)
                 else:
                     temp_frame = frame_processor.process_frame(source_image, temp_frame)
         else:
@@ -1186,6 +1230,8 @@ def _processing_thread_func(capture_queue, processed_queue, stop_event):
             fps = frame_count / (current_time - prev_time)
             frame_count = 0
             prev_time = current_time
+            det_interval = adaptive_detection_interval(fps)
+            heavy_interval = 2 if fps < 30.0 else 1
 
         if modules.globals.show_fps:
             cv2.putText(
@@ -1266,20 +1312,11 @@ def create_webcam_preview(camera_index: int):
             ROOT.after(16, _display_next_frame)
             return
 
-        if modules.globals.live_resizable:
-            temp_frame = fit_image_to_size(
-                temp_frame, PREVIEW.winfo_width(), PREVIEW.winfo_height()
-            )
-        else:
-            temp_frame = fit_image_to_size(
-                temp_frame, PREVIEW.winfo_width(), PREVIEW.winfo_height()
-            )
-        temp_frame = temp_frame.copy()
+        target_w = PREVIEW.winfo_width()
+        target_h = PREVIEW.winfo_height()
+        temp_frame = fit_image_to_size(temp_frame, target_w, target_h)
         image = gpu_cvt_color(temp_frame, cv2.COLOR_BGR2RGB)
         image = Image.fromarray(image)
-        image = ImageOps.contain(
-            image, (temp_frame.shape[1], temp_frame.shape[0]), Image.LANCZOS
-        )
         image = ctk.CTkImage(image, size=image.size)
         preview_label.configure(image=image)
 

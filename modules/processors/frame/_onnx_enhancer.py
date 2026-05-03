@@ -19,6 +19,55 @@ IS_APPLE_SILICON = platform.system() == "Darwin" and platform.machine() == "arm6
 
 # Limit concurrent ONNX calls to avoid VRAM exhaustion on multi-face frames
 THREAD_SEMAPHORE = threading.Semaphore(min(max(1, (os.cpu_count() or 1)), 8))
+RUNTIME_CPU_FALLBACK = False
+FALLBACK_EVENT_COUNT = 0
+OOM_ERRORS = ("out of memory", "cuda", "cudnn", "allocation", "resource exhausted")
+
+
+def is_runtime_cpu_fallback_enabled() -> bool:
+    return RUNTIME_CPU_FALLBACK
+
+
+def _looks_like_oom(error: Exception) -> bool:
+    text = str(error).lower()
+    return any(token in text for token in OOM_ERRORS)
+
+
+def _run_cpu_fallback(session: onnxruntime.InferenceSession, input_name: str, input_tensor: "np.ndarray") -> "np.ndarray":
+    feeds = {input_name: input_tensor}
+    if "CPUExecutionProvider" in session.get_providers():
+        return session.run(None, feeds)[0]
+    cpu_session = onnxruntime.InferenceSession(
+        session._model_path,
+        providers=["CPUExecutionProvider"],
+    )
+    return cpu_session.run(None, feeds)[0]
+
+
+def _enable_runtime_cpu_fallback() -> None:
+    global RUNTIME_CPU_FALLBACK, FALLBACK_EVENT_COUNT
+    RUNTIME_CPU_FALLBACK = True
+    FALLBACK_EVENT_COUNT += 1
+
+
+def clear_runtime_cpu_fallback() -> None:
+    global RUNTIME_CPU_FALLBACK
+    RUNTIME_CPU_FALLBACK = False
+
+
+def reset_fallback_event_count() -> None:
+    global FALLBACK_EVENT_COUNT
+    FALLBACK_EVENT_COUNT = 0
+
+
+def get_fallback_event_count() -> int:
+    return FALLBACK_EVENT_COUNT
+
+
+def get_runtime_mode() -> str:
+    return "cpu_fallback" if RUNTIME_CPU_FALLBACK else "normal"
+
+
 
 
 def build_provider_config(providers=None):
@@ -77,29 +126,30 @@ def run_inference(session: onnxruntime.InferenceSession,
     the output on the device.  Falls back to the standard ``session.run``
     path for non-CUDA providers or if binding fails.
     """
+    if RUNTIME_CPU_FALLBACK:
+        return _run_cpu_fallback(session, input_name, input_tensor)
+
     if "CUDAExecutionProvider" in session.get_providers():
         try:
             io_binding = session.io_binding()
-
-            # Input: numpy → GPU
-            ort_input = onnxruntime.OrtValue.ortvalue_from_numpy(
-                input_tensor, "cuda", 0,
-            )
+            ort_input = onnxruntime.OrtValue.ortvalue_from_numpy(input_tensor, "cuda", 0)
             io_binding.bind_ortvalue_input(input_name, ort_input)
-
-            # Output: allocate on GPU (avoids a CPU-side allocation)
             output_name = session.get_outputs()[0].name
             io_binding.bind_output(output_name, "cuda", 0)
-
             session.run_with_iobinding(io_binding)
-
             return io_binding.get_outputs()[0].numpy()
-        except Exception:
-            # Fall back to standard path (e.g. ORT version mismatch,
-            # unsupported op, or VRAM pressure)
-            pass
+        except Exception as exc:
+            if _looks_like_oom(exc):
+                _enable_runtime_cpu_fallback()
+                return _run_cpu_fallback(session, input_name, input_tensor)
 
-    return session.run(None, {input_name: input_tensor})[0]
+    try:
+        return session.run(None, {input_name: input_tensor})[0]
+    except Exception as exc:
+        if _looks_like_oom(exc):
+            _enable_runtime_cpu_fallback()
+            return _run_cpu_fallback(session, input_name, input_tensor)
+        raise
 
 
 def create_onnx_session(model_path: str) -> onnxruntime.InferenceSession:
