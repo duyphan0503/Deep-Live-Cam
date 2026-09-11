@@ -24,6 +24,7 @@ import time
 FACE_SWAPPER = None
 THREAD_LOCK = threading.Lock()
 NAME = "DLC.FACE-SWAPPER"
+MODEL_FILE_OVERRIDE = ""
 
 # --- START: Added for Interpolation ---
 PREVIOUS_FRAME_RESULT = None # Stores the final processed frame from the previous step
@@ -89,15 +90,23 @@ def get_face_swapper() -> Any:
             # Prefer FP32 for broad GPU compatibility (FP16 can produce NaN
             # on GPUs without Tensor Cores, e.g. GTX 16xx).  Fall back to
             # FP16 when FP32 is not available.
-            fp32_path = os.path.join(models_dir, "inswapper_128.onnx")
-            fp16_path = os.path.join(models_dir, "inswapper_128_fp16.onnx")
-            if os.path.exists(fp32_path):
-                model_path = fp32_path
-            elif os.path.exists(fp16_path):
-                model_path = fp16_path
+            if MODEL_FILE_OVERRIDE:
+                override_path = os.path.join(models_dir, MODEL_FILE_OVERRIDE)
+                if os.path.exists(override_path):
+                    model_path = override_path
+                else:
+                    update_status(f"Selected swap model not found: {override_path}", NAME)
+                    return None
             else:
-                update_status(f"No inswapper model found in {models_dir}.", NAME)
-                return None
+                fp32_path = os.path.join(models_dir, "inswapper_128.onnx")
+                fp16_path = os.path.join(models_dir, "inswapper_128_fp16.onnx")
+                if os.path.exists(fp32_path):
+                    model_path = fp32_path
+                elif os.path.exists(fp16_path):
+                    model_path = fp16_path
+                else:
+                    update_status(f"No inswapper model found in {models_dir}.", NAME)
+                    return None
             update_status(f"Loading face swapper model from: {model_path}", NAME)
             try:
                 # Optimized provider configuration for Apple Silicon

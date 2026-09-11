@@ -29,6 +29,7 @@ MODEL_FILE = "GPEN-BFR-256.onnx"
 
 ENHANCER = None
 THREAD_LOCK = threading.Lock()
+MODEL_FILE_OVERRIDE = ""
 
 abs_dir = os.path.dirname(os.path.abspath(__file__))
 models_dir = os.path.join(
@@ -37,7 +38,7 @@ models_dir = os.path.join(
 
 
 def pre_check() -> bool:
-    model_path = os.path.join(models_dir, MODEL_FILE)
+    model_path = os.path.join(models_dir, MODEL_FILE_OVERRIDE or MODEL_FILE)
     if not os.path.exists(model_path):
         update_status(f"Downloading {MODEL_FILE}...", NAME)
         from modules.utilities import conditional_download
@@ -56,7 +57,7 @@ def get_enhancer() -> Any:
     global ENHANCER
     with THREAD_LOCK:
         if ENHANCER is None:
-            model_path = os.path.join(models_dir, MODEL_FILE)
+            model_path = os.path.join(models_dir, MODEL_FILE_OVERRIDE or MODEL_FILE)
             if not os.path.exists(model_path):
                 from modules.utilities import conditional_download
                 conditional_download(models_dir, [MODEL_URL])

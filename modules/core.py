@@ -21,7 +21,6 @@ import onnxruntime
 import modules.globals
 import modules.metadata
 import modules.ui as ui
-import modules.ui_qt6 as ui_qt6
 from modules.processors.frame.core import get_frame_processors_modules, process_video_in_memory
 from modules.utilities import has_image_extension, is_image, is_video, detect_fps, create_video, extract_frames, get_temp_frame_paths, restore_audio, create_temp, move_temp, clean_temp, normalize_output_path
 
@@ -54,7 +53,7 @@ def parse_args() -> None:
     program.add_argument('--live-resizable', help='The live camera frame is resizable', dest='live_resizable', action='store_true', default=False)
     program.add_argument('--ui-backend', help='ui backend', dest='ui_backend', default='tk', choices=['tk', 'qt6'])
     program.add_argument('--max-memory', help='maximum amount of RAM in GB', dest='max_memory', type=int, default=suggest_max_memory())
-    program.add_argument('--execution-provider', help='execution provider', dest='execution_provider', default=['cpu'], choices=suggest_execution_providers(), nargs='+')
+    program.add_argument('--execution-provider', help='execution provider', dest='execution_provider', default=suggest_default_execution_provider(), choices=suggest_execution_providers(), nargs='+')
     program.add_argument('--execution-threads', help='number of execution threads', dest='execution_threads', type=int, default=suggest_execution_threads())
     program.add_argument('-v', '--version', action='version', version=f'{modules.metadata.name} {modules.metadata.version}')
 
@@ -133,6 +132,21 @@ def suggest_execution_providers() -> List[str]:
     return encode_execution_providers(onnxruntime.get_available_providers())
 
 
+def suggest_default_execution_provider() -> List[str]:
+    providers = suggest_execution_providers()
+    if 'cuda' in providers:
+        return ['cuda']
+    if 'tensorrt' in providers:
+        return ['tensorrt']
+    if 'rocm' in providers:
+        return ['rocm']
+    if 'directml' in providers:
+        return ['directml']
+    if 'coreml' in providers:
+        return ['coreml']
+    return ['cpu']
+
+
 def suggest_execution_threads() -> int:
     """Suggest optimal thread count based on hardware and execution provider."""
     import os
@@ -197,7 +211,11 @@ def update_status(message: str, scope: str = 'DLC.CORE') -> None:
 def start() -> None:
     """Start processing with performance monitoring."""
     import time
-    
+
+    if not modules.globals.target_path:
+        update_status('Please select a target image or video first.')
+        return
+
     start_time = time.time()
     
     for frame_processor in get_frame_processors_modules(modules.globals.frame_processors):
@@ -334,6 +352,11 @@ def run() -> None:
         start()
     else:
         if modules.globals.ui_backend == 'qt6':
+            try:
+                import modules.ui_qt6 as ui_qt6
+            except ImportError:
+                print('[DLC.CORE] PyQt6 is not installed. Run: ./venv/bin/python -m pip install PyQt6')
+                return
             window = ui_qt6.init(start, destroy, modules.globals.lang)
             ui_qt6.run_event_loop(window)
         else:

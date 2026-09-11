@@ -23,6 +23,7 @@ FACE_ENHANCER = None
 THREAD_SEMAPHORE = threading.Semaphore()
 THREAD_LOCK = threading.Lock()
 NAME = "DLC.FACE-ENHANCER"
+MODEL_FILE_OVERRIDE = ""
 
 abs_dir = os.path.dirname(os.path.abspath(__file__))
 models_dir = os.path.join(
@@ -44,7 +45,8 @@ FFHQ_TEMPLATE_512 = np.array(
 
 
 def pre_check() -> bool:
-    model_path = os.path.join(models_dir, "gfpgan-1024.onnx")
+    model_file = MODEL_FILE_OVERRIDE or "gfpgan-1024.onnx"
+    model_path = os.path.join(models_dir, model_file)
     if not os.path.exists(model_path):
         update_status(
             f"GFPGAN ONNX model not found at {model_path}. "
@@ -73,7 +75,8 @@ def get_face_enhancer() -> onnxruntime.InferenceSession:
 
     with THREAD_LOCK:
         if FACE_ENHANCER is None:
-            model_path = os.path.join(models_dir, "gfpgan-1024.onnx")
+            model_file = MODEL_FILE_OVERRIDE or "gfpgan-1024.onnx"
+            model_path = os.path.join(models_dir, model_file)
 
             if not os.path.exists(model_path):
                 raise FileNotFoundError(
